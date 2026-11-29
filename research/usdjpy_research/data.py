@@ -91,4 +91,4 @@ def resample(df: pd.DataFrame, minutes: int) -> pd.DataFrame:
 def save_json(df: pd.DataFrame, path: str | Path) -> None:
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     recs = [{"time": int(r.time), "open": r.open, "high": r.high, "low": r.low, "close": r.close} for r in df.itertuples()]
-    Path(path).write_text(json.dumps(recs))
+    Path(path).write_text(json.dumps(recs), encoding="utf-8")

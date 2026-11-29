@@ -13,7 +13,7 @@ NY = ZoneInfo("America/New_York")
 
 
 def load_candidates(path: str | Path) -> pd.DataFrame:
-    rows = [json.loads(l) for l in Path(path).read_text().splitlines() if l.strip()]
+    rows = [json.loads(l) for l in Path(path).read_text(encoding="utf-8").splitlines() if l.strip()]
     df = pd.DataFrame(rows)
     if df.empty:
         return df

@@ -38,6 +38,7 @@ def main() -> None:
     ap.add_argument("--min-trades", type=int, default=20)
     ap.add_argument("--label", default=None, help="Etiqueta del origen de datos (aparece en el reporte)")
     ap.add_argument("--no-dashboard", action="store_true", help="No escribir web/data/backtest/latest.json")
+    ap.add_argument("--reuse", action="store_true", help="Reutilizar research/data/candidates.jsonl (no vuelve a correr el motor)")
     a = ap.parse_args()
 
     work = ROOT / "research" / "data"; work.mkdir(parents=True, exist_ok=True)
@@ -56,13 +57,10 @@ def main() -> None:
         ap.error("indica --m5, --csv o --download")
 
     cand_path = work / "candidates.jsonl"
-    # En Windows "npx" es npx.cmd: shutil.which lo resuelve para que subprocess lo encuentre.
-    npx = shutil.which("npx") or "npx"
-    cmd = [npx, "tsx", "scripts/backtest-export.ts", "--m5", str(Path(m5_path).resolve()), "--out", str(cand_path), "--spread", str(a.spread), "--broker", a.broker]
-    if m1_path:
-        cmd += ["--m1", str(Path(m1_path).resolve())]
-    print("» Exportando candidatas con el motor TS…")
-    subprocess.run(cmd, cwd=ROOT / "web", check=True)
+    if a.reuse and cand_path.exists():
+        print(f"» Reutilizando {cand_path}")
+    else:
+        _export(a, m5_path, m1_path, cand_path)
 
     c = load_candidates(cand_path)
     if c.empty:
@@ -116,12 +114,37 @@ def main() -> None:
             "Resultados pasados no garantizan resultados futuros; el score no es una probabilidad.",
         ],
     }
-    clean = json.loads(json.dumps(rep, default=_json_default).replace("Infinity", "null").replace("NaN", "null"))
-    (out_dir / "report.json").write_text(json.dumps(clean, indent=1, ensure_ascii=False))
+    clean = _sanitize(json.loads(json.dumps(rep, default=_json_default)))
+    (out_dir / "report.json").write_text(json.dumps(clean, indent=1, ensure_ascii=False), encoding="utf-8")
     (out_dir / "report.md").write_text(markdown(clean), encoding="utf-8")
     if not a.no_dashboard:
-        (ROOT / "web" / "data" / "backtest" / "latest.json").write_text(json.dumps(clean, ensure_ascii=False))
-    print(markdown(clean)[:3000])
+        (ROOT / "web" / "data" / "backtest" / "latest.json").write_text(json.dumps(clean, ensure_ascii=False), encoding="utf-8")
+    try:
+        print(markdown(clean)[:3000])
+    except UnicodeEncodeError:  # consola de Windows sin UTF-8
+        print(markdown(clean)[:3000].encode("ascii", "replace").decode())
+    print(f"\nReporte completo: {out_dir / 'report.md'}")
+
+
+def _export(a, m5_path, m1_path, cand_path) -> None:
+    # En Windows "npx" es npx.cmd: shutil.which lo resuelve para que subprocess lo encuentre.
+    npx = shutil.which("npx") or "npx"
+    cmd = [npx, "tsx", "scripts/backtest-export.ts", "--m5", str(Path(m5_path).resolve()), "--out", str(cand_path), "--spread", str(a.spread), "--broker", a.broker]
+    if m1_path:
+        cmd += ["--m1", str(Path(m1_path).resolve())]
+    print("» Exportando candidatas con el motor TS…")
+    subprocess.run(cmd, cwd=ROOT / "web", check=True)
+
+
+def _sanitize(o):
+    """Reemplaza NaN / ±Infinity por None (JSON válido para el dashboard)."""
+    if isinstance(o, float):
+        return o if np.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _sanitize(v) for k, v in o.items()}
+    if isinstance(o, list):
+        return [_sanitize(v) for v in o]
+    return o
 
 
 def _json_default(o):

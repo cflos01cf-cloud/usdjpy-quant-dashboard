@@ -28,5 +28,5 @@ hi = np.maximum(open_, close) + np.abs(rng.normal(0, 0.012, n)) * sess_vol
 lo = np.minimum(open_, close) - np.abs(rng.normal(0, 0.012, n)) * sess_vol
 recs = [{"time": int(t.timestamp()), "open": float(o), "high": float(h), "low": float(l), "close": float(c)} for t, o, h, l, c in zip(idx, open_, hi, lo, close)]
 import pathlib; pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
-pathlib.Path(out).write_text(json.dumps(recs))
+pathlib.Path(out).write_text(json.dumps(recs), encoding="utf-8")
 print(f"{len(recs)} velas sintéticas → {out} (rango {close.min():.2f}–{close.max():.2f})")
