@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -55,7 +56,9 @@ def main() -> None:
         ap.error("indica --m5, --csv o --download")
 
     cand_path = work / "candidates.jsonl"
-    cmd = ["npx", "tsx", "scripts/backtest-export.ts", "--m5", str(Path(m5_path).resolve()), "--out", str(cand_path), "--spread", str(a.spread), "--broker", a.broker]
+    # En Windows "npx" es npx.cmd: shutil.which lo resuelve para que subprocess lo encuentre.
+    npx = shutil.which("npx") or "npx"
+    cmd = [npx, "tsx", "scripts/backtest-export.ts", "--m5", str(Path(m5_path).resolve()), "--out", str(cand_path), "--spread", str(a.spread), "--broker", a.broker]
     if m1_path:
         cmd += ["--m1", str(Path(m1_path).resolve())]
     print("» Exportando candidatas con el motor TS…")

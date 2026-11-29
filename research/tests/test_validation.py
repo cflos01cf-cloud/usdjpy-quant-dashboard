@@ -56,3 +56,11 @@ def test_daily_loss_pause():
 def test_monte_carlo_shapes():
     mc = monte_carlo(np.array([1.0, -1.0] * 30), runs=500)
     assert mc["runs"] == 500 and mc["ddP95"] >= mc["ddP50"] >= 0
+
+
+def test_load_csv_dukascopy_ms(tmp_path):
+    from usdjpy_research.data import load_csv
+    p = tmp_path / "usdjpy-m1-bid.csv"
+    p.write_text("timestamp,open,high,low,close\n1767571200000,150,150.02,149.99,150.01\n1767571260000,150.01,150.03,150.0,150.02\n")
+    df = load_csv(p)
+    assert list(df["time"]) == [1767571200, 1767571260]
