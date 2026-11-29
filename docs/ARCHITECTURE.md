@@ -53,16 +53,21 @@
 10. **Seguimiento** — paper trades con velas M1 (si una vela toca SL y TP, se asume SL), parciales, break-even, trailing, cierre por fin de jornada.
 11. **Registro** — `engine_runs`, `signals`, `signal_events`, `paper_trades`, `engine_snapshots`.
 
-## 4. Presupuesto de créditos TwelveData (plan gratuito)
+## 4. Presupuesto de créditos TwelveData (plan gratuito: 800/día, 8/min)
 
 | TF | Refresco | Llamadas/día (06–21 UTC) |
 |---|---|---|
-| M1, M5, M15 | cada ciclo (5 min) | 3 × 180 = 540 |
+| M5 (1000 velas) | cada ciclo (5 min) | 180 |
+| M15 | derivada de M5 | 0 |
+| M1 | sólo con operación de paper abierta | ~0–60 |
 | H1 | 15 min | 60 |
 | H4 | 60 min | 15 |
-| D1 | 1 vez + al cambio de día | ~2 |
-| **Total** | | **≈ 617 / 800** |
+| D1 | 6 h + cambio de día | ~3 |
+| **Total** | | **≈ 260–320 / 800** |
 
+Reglas: máximo 4 llamadas por ciclo; un 429 por minuto detiene el ciclo y usa caché (sin reintentos);
+si TwelveData dice que se acabó el cupo del día, el motor no vuelve a llamar hasta 00:00 UTC y avisa por Telegram.
+El módulo Swing 5D del hub usa la misma clave (≤ 60/día) en minutos que no coinciden con este ciclo.
 El dashboard nunca llama a TwelveData: lee el último snapshot de Supabase.
 
 ## 5. Scoring (0–100)

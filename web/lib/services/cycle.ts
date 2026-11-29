@@ -1,6 +1,7 @@
 import { FETCH_PLAN, ENGINE_WINDOW_UTC, PIP } from "../config";
 import { TF_SECONDS, type Candle, type DataStatus, type Signal, type Timeframe } from "../engine/types";
 import { fetchCandles } from "../data/twelvedata";
+import { loadCandles, type CacheRow } from "../data/loader";
 import { validateCandles, dataStatus, type QualityReport } from "../data/quality";
 import { prepare, contextAt, trendToDir, type EngineContext } from "../engine/context";
 import { evaluate, type EvaluationResult } from "../engine/signals";
@@ -58,34 +59,18 @@ export async function runCycle(opts: { force?: boolean } = {}): Promise<CycleRes
     return finish("NO_DATA");
   }
 
-  // ── 1. Datos (caché compartido; sólo se piden las TF vencidas)
-  const cacheRows = must(await db().from("candles_cache").select("*"), "candles_cache") as { tf: Timeframe; candles: Candle[]; fetched_at: string }[];
-  const cache = new Map(cacheRows.map((r) => [r.tf, r]));
-  const candles: Partial<Record<Timeframe, Candle[]>> = {};
-  const reports: QualityReport[] = [];
-  for (const tf of ALL_TF) {
-    const plan = FETCH_PLAN[tf];
-    const c = cache.get(tf);
-    const age = c ? now - Date.parse(c.fetched_at) / 1000 : Infinity;
-    const dayChanged = c && tf === "D1" && tradingDayKey(Date.parse(c.fetched_at) / 1000) !== tradingDayKey(now);
-    let raw: Candle[] | null = null;
-    if (!c || age >= plan.refreshSec || dayChanged) {
-      try {
-        raw = await fetchCandles(tf, plan.outputsize, apiKey);
-        credits++;
-      } catch (e) {
-        errors.push(`${tf}: ${(e as Error).message}`);
-      }
-    }
-    const src = raw ?? c?.candles ?? [];
-    const v = validateCandles(tf, src, now);
-    reports.push(v.report);
-    candles[tf] = v.candles;
-    if (raw && v.candles.length) {
-      await db().from("candles_cache").upsert({ tf, candles: v.candles, fetched_at: new Date(t0).toISOString(), last_close: v.report.lastClose });
-    }
-  }
-  const status = dataStatus(reports.find((r) => r.tf === "M1")?.lastClose ?? null, now);
+  // ── 1. Datos (caché compartido; sólo se piden las TF vencidas, con tope por ciclo y sin reintentar 429)
+  const cache = await loadCache();
+  const openCount = (await db().from("paper_trades").select("signal_id", { count: "exact", head: true }).in("status", ["PENDING", "ACTIVE"])).count ?? 0;
+  const blockedUntil = await loadTdBlock();
+  const ld = await loadCandles({ now, cache, fetcher: (tf, n) => fetchCandles(tf, n, apiKey), needM1: openCount > 0, mode: "live", blockedUntil });
+  credits += ld.credits;
+  errors.push(...ld.errors);
+  await persistLoad(ld);
+  const candles = ld.candles;
+  const reports = ld.reports;
+  const m1Rep = reports.find((r) => r.tf === "M1" && r.kept > 0);
+  const status = m1Rep ? dataStatus(m1Rep.lastClose, now, 60) : dataStatus(reports.find((r) => r.tf === "M5")?.lastClose ?? null, now, 300);
   if (!candles.M5?.length || !candles.M15?.length) {
     await saveSnapshot("NO_DATA", { status: "NO_DATA", generatedAt: now, errors, quality: reports });
     return finish("NO_DATA");
@@ -100,7 +85,7 @@ export async function runCycle(opts: { force?: boolean } = {}): Promise<CycleRes
 
   // ── 3. Análisis
   const m1 = candles.M1 ?? [];
-  const livePrice = m1.length ? m1[m1.length - 1].close : undefined;
+  const livePrice = m1.length ? m1[m1.length - 1].close : undefined; // sin M1 se usa el cierre de la última M5
   const spread = settings.broker.typicalSpreadPips;
   const prepared = prepare(candles);
   const i5 = candles.M5.length - 1;
@@ -223,28 +208,18 @@ async function offHoursSnapshot(now: number, st: DataStatus, settings: Settings,
     risk: { state: rs, config: settings.risk, gate: riskGate(rs, settings.risk, now) },
     broker: settings.broker,
   };
-  const cacheRows = must(await db().from("candles_cache").select("*"), "candles_cache") as { tf: Timeframe; candles: Candle[]; fetched_at: string }[];
-  const cache = new Map(cacheRows.map((r) => [r.tf, r]));
+  const cache = await loadCache();
   const closeT = st === "MARKET_CLOSED" ? lastMarketClose(now) : null;
-  const candles: Partial<Record<Timeframe, Candle[]>> = {};
-  const reports: QualityReport[] = [];
-  for (const tf of ALL_TF) {
-    const c = cache.get(tf);
-    const stale = !c || (closeT !== null && Date.parse(c.fetched_at) / 1000 < closeT);
-    let raw: Candle[] | null = null;
-    if (stale && apiKey && closeT !== null) {
-      try {
-        raw = await fetchCandles(tf, FETCH_PLAN[tf].outputsize, apiKey);
-        credits++;
-      } catch (e) {
-        errors.push(`${tf}: ${(e as Error).message}`);
-      }
-    }
-    const v = validateCandles(tf, raw ?? c?.candles ?? [], now);
-    reports.push(v.report);
-    candles[tf] = v.candles;
-    if (raw && v.candles.length) await db().from("candles_cache").upsert({ tf, candles: v.candles, fetched_at: new Date(now * 1000).toISOString(), last_close: v.report.lastClose });
-  }
+  const ld = await loadCandles({
+    now, cache, needM1: false, closeTime: closeT, blockedUntil: await loadTdBlock(),
+    fetcher: apiKey ? (tf, n) => fetchCandles(tf, n, apiKey) : null,
+    mode: closeT !== null ? "closeOnce" : "cacheOnly",
+  });
+  credits += ld.credits;
+  errors.push(...ld.errors);
+  await persistLoad(ld);
+  const candles = ld.candles;
+  const reports = ld.reports;
   if (!candles.M5?.length || !candles.M15?.length) {
     if (!apiKey) errors.push("Falta TWELVEDATA_API_KEY");
     await saveSnapshot(st, { ...base, errors, quality: reports });
@@ -266,6 +241,27 @@ async function offHoursSnapshot(now: number, st: DataStatus, settings: Settings,
   const snap = buildSnapshot({ now, status: st, ctx, result, settings, risk: rs, newsState, news, macro, reports, errors, candles, gate: riskGate(rs, settings.risk, now) });
   await saveSnapshot(st, { ...snap, note: base.note, session: base.session });
   return { credits };
+}
+
+async function loadCache(): Promise<Map<Timeframe, CacheRow>> {
+  const rows = must(await db().from("candles_cache").select("*"), "candles_cache") as CacheRow[];
+  return new Map(rows.map((r) => [r.tf, r]));
+}
+
+/** Bloqueo por cupo diario agotado (se guarda en macro_cache para no gastar llamadas hasta 00:00 UTC). */
+const TD_BLOCK_KEY = "__twelvedata_daily_block";
+async function loadTdBlock(): Promise<number | null> {
+  const { data } = await db().from("macro_cache").select("observations").eq("series", TD_BLOCK_KEY).maybeSingle();
+  const until = (data?.observations as { until?: number } | undefined)?.until;
+  return typeof until === "number" ? until : null;
+}
+
+async function persistLoad(ld: Awaited<ReturnType<typeof loadCandles>>) {
+  if (ld.writes.length) await db().from("candles_cache").upsert(ld.writes);
+  if (ld.blockUntil) {
+    await db().from("macro_cache").upsert({ series: TD_BLOCK_KEY, observations: { until: ld.blockUntil }, fetched_at: new Date().toISOString() });
+    await sendTelegram(plainMessage("⚠️ USD/JPY — cupo diario de TwelveData agotado", `El motor usa el caché y deja de descargar hasta las ${new Date(ld.blockUntil * 1000).toISOString().slice(11, 16)} UTC (18:00 CDMX). No se generan señales nuevas sin datos en vivo.`));
+  }
 }
 
 async function saveSnapshot(status: DataStatus, snapshot: unknown) {

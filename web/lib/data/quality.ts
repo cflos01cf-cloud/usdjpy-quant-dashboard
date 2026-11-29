@@ -51,13 +51,13 @@ export function validateCandles(tf: Timeframe, raw: Candle[], now: number): { ca
 }
 
 /**
- * LIVE: la última vela M1 cerrada terminó hace ≤ 150 s.
+ * LIVE: la última vela cerrada terminó hace poco (M1: ≤ 150 s; M5: ≤ 1 vela + 150 s).
  * DELAYED: hay datos pero con retraso. MARKET_CLOSED: fin de semana FX.
  */
-export function dataStatus(m1LastClose: number | null, now: number): DataStatus {
+export function dataStatus(lastClose: number | null, now: number, tfSec = 60): DataStatus {
   if (isMarketClosed(now)) return "MARKET_CLOSED";
-  if (m1LastClose === null) return "NO_DATA";
-  const lag = now - m1LastClose;
-  if (lag <= 150) return "LIVE";
+  if (lastClose === null) return "NO_DATA";
+  const lag = now - lastClose;
+  if (lag <= (tfSec > 60 ? tfSec : 0) + 150) return "LIVE";
   return "DELAYED";
 }

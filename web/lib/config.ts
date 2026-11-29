@@ -140,15 +140,23 @@ export const SESSIONS = {
 
 export const DISPLAY_TZ = "America/Mexico_City";
 
-/** Velas a pedir por temporalidad (EMA200 necesita historia) y vigencia del caché. */
+/**
+ * Velas a pedir por temporalidad y vigencia del caché. TwelveData cobra 1 crédito por llamada sin importar
+ * `outputsize`, así que M5 trae 1000 velas (~3.5 días) y de ahí se arma M15 (≈330 velas) sin costo extra.
+ * M1 sólo se pide cuando hay una operación de paper abierta (seguimiento fino de SL/TP).
+ * Consumo típico: M5 180 + H1 60 + H4 15 + D1 ~3 + M1 sólo con operación abierta ≈ 260–300 créditos/día.
+ */
 export const FETCH_PLAN = {
   D1: { outputsize: 300, refreshSec: 6 * 3600 },
   H4: { outputsize: 300, refreshSec: 3600 },
   H1: { outputsize: 300, refreshSec: 900 },
-  M15: { outputsize: 300, refreshSec: 0 },
-  M5: { outputsize: 300, refreshSec: 0 },
+  M15: { outputsize: 0, refreshSec: 0 }, // derivada de M5
+  M5: { outputsize: 1000, refreshSec: 0 },
   M1: { outputsize: 180, refreshSec: 0 },
 } as const;
+
+/** Tope de llamadas a TwelveData por ciclo (el plan gratuito permite 8 por minuto). */
+export const MAX_CALLS_PER_CYCLE = 4;
 
 /** Ventana en la que corre el ciclo (UTC). Fuera de ella sólo se hace seguimiento barato. */
 export const ENGINE_WINDOW_UTC = { start: 6, end: 21 };
