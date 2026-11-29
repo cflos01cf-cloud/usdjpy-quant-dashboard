@@ -17,24 +17,36 @@ TD_URL = "https://api.twelvedata.com/time_series"
 INTERVAL = {"M1": "1min", "M5": "5min", "M15": "15min", "H1": "1h"}
 
 
-def download_twelvedata(tf: str, start: str, api_key: str, end: str | None = None, sleep_s: float = 8.0) -> pd.DataFrame:
+def download_twelvedata(tf: str, start: str, api_key: str, end: str | None = None, sleep_s: float = 10.0) -> pd.DataFrame:
+    """Pagina hacia atrás con end_date. Ante el límite por minuto espera 65 s y reintenta la MISMA página;
+    ante el cupo diario se detiene con error claro (nunca confunde un límite con el fin del histórico)."""
     frames: list[pd.DataFrame] = []
     end_date = end
     start_ts = pd.Timestamp(start, tz="UTC")
+    calls = 0
     while True:
         params = {"symbol": "USD/JPY", "interval": INTERVAL[tf], "outputsize": 5000, "timezone": "UTC", "order": "DESC", "apikey": api_key}
         if end_date:
             params["end_date"] = end_date
-        j = requests.get(TD_URL, params=params, timeout=30).json()
+        j = requests.get(TD_URL, params=params, timeout=60).json()
+        calls += 1
         if j.get("status") == "error":
-            if frames:
-                break  # se llegó al límite de historia del plan
-            raise RuntimeError(j.get("message"))
+            msg = str(j.get("message", "")).lower()
+            if "for the day" in msg:
+                raise RuntimeError(f"Cupo diario de TwelveData agotado tras {calls} llamadas. Vuelve a correrlo después de las 18:00 CDMX.")
+            if j.get("code") == 429 or "minute" in msg or "api credits" in msg:
+                print("  límite por minuto: espero 65 s y reintento…")
+                time.sleep(65)
+                continue
+            if frames and ("no data" in msg or "not found" in msg):
+                print(f"  fin del histórico disponible: {msg}")
+                break
+            raise RuntimeError(f"TwelveData: {j.get('message')}")
         df = pd.DataFrame(j["values"])
         df["datetime"] = pd.to_datetime(df["datetime"], utc=True)
         frames.append(df)
         oldest = df["datetime"].min()
-        print(f"  {tf}: {len(df)} velas hasta {oldest}")
+        print(f"  {tf}: {len(df)} velas hasta {oldest:%Y-%m-%d} (llamada {calls})")
         if oldest <= start_ts or len(df) < 5000:
             break
         end_date = (oldest - pd.Timedelta(seconds=1)).strftime("%Y-%m-%d %H:%M:%S")
